@@ -30,6 +30,28 @@ const grupoCliente = c => {
   const s = normCliente(c) || "—";
   return /^carnalito\b/i.test(s) ? "Carnalito" : s;
 };
+// "Por facturar" lo decide el campo Factura, NO la forma de pago: hay clientes
+// que pagan en efectivo y sí piden factura. El vacío solo cuenta como pendiente
+// si no es efectivo, por los registros viejos que nunca se llenaron.
+// El SAT no permite facturar pagos en efectivo desde $2,000: el tope real es
+// $1,999. Aplica al total de lo que va en la factura, no a cada renglón.
+const TOPE_EFECTIVO = 2000;
+const esEfectivoV = v => String(v.tipoPago||"").toLowerCase() === "efectivo";
+const pideFactura = v => { const f = String(v.factura||"").toLowerCase().trim();
+                           return f !== "" && f !== "na"; };
+// Devuelve el monto en efectivo con factura si pasa el tope, o 0 si está bien
+const excedeEfectivo = items => {
+  const t = (items||[]).filter(v=>esEfectivoV(v) && pideFactura(v))
+                       .reduce((s,v)=>s+num(v.total),0);
+  return t >= TOPE_EFECTIVO ? t : 0;
+};
+const porFacturarV = (v, incluirPedidas) => {
+  const f = String(v.factura||"").toLowerCase().trim();
+  if (f === "pedir")  return true;
+  if (f === "pedida") return !!incluirPedidas;
+  if (f === "")       return String(v.tipoPago||"").toLowerCase() !== "efectivo";
+  return false;                       // NA, o ya tiene número
+};
 const normCliente = c => {
   if(!c) return c;
   const s = c.trim();
@@ -809,6 +831,8 @@ function Pedidos({ pedidos, setPedidos, ventas, setVentas, setPagos, pagos, clie
     const totalReal = items.reduce((s,it)=>s+(it.cantidad*parseFloat(it.precio)),0);
     const tipoPago  = (tipoPagoReal||p.tipoPago||"Efectivo");
     const esEfectivo = String(tipoPago).toLowerCase()==="efectivo";
+    // Hay clientes que pagan en efectivo y sí piden factura
+    const requiereFactura = String(p.factura||"").toLowerCase()==="si";
     // Cada producto del pedido se convierte en un renglón de Venta
     const nuevasVentas = items.map((it,i)=>({
       id:`${Date.now()}-${i}`,
@@ -820,7 +844,7 @@ function Pedidos({ pedidos, setPedidos, ventas, setVentas, setPagos, pagos, clie
       total: Math.round(it.cantidad*parseFloat(it.precio)*100)/100,
       tipoPago: esEfectivo ? "Efectivo" : "Transferencia",
       estatus: "Pendiente",
-      factura: esEfectivo ? "NA" : "Pedir",   // nace como "Pedir"; efectivo no aplica
+      factura: (requiereFactura && !(esEfectivo && totalReal >= TOPE_EFECTIVO)) ? "Pedir" : "NA",
       fpago: "",
       pedidoId: p.id,
     }));
@@ -866,6 +890,7 @@ function Pedidos({ pedidos, setPedidos, ventas, setVentas, setPagos, pagos, clie
     const fechaVenta = p.fechaEntrega || p.fecha || todayStr();
     const items = p.items||[];
     const esEfectivo = String(p.tipoPago||"").toLowerCase()==="efectivo";
+    const requiereFactura = String(p.factura||"").toLowerCase()==="si";
     const nv = items.map((it,i)=>({
       id:`${Date.now()}-${i}`, pedido:String(rem).trim(),
       sem:weekOf(fechaVenta), dia:dayOf(fechaVenta), mes:monthOf(fechaVenta),
@@ -873,7 +898,7 @@ function Pedidos({ pedidos, setPedidos, ventas, setVentas, setPagos, pagos, clie
       kg:parseFloat(it.cantidad)||0, precio:parseFloat(it.precio)||0,
       total:Math.round((parseFloat(it.cantidad)||0)*(parseFloat(it.precio)||0)*100)/100,
       tipoPago: esEfectivo?"Efectivo":"Transferencia", estatus:"Pendiente",
-      factura: esEfectivo?"NA":"Pedir", fpago:"", pedidoId:p.id,
+      factura: requiereFactura?"Pedir":"NA", fpago:"", pedidoId:p.id,
     }));
     setVentas(vs=>[...nv,...vs]);
     logBit("Regeneró venta",`#${p.id} · ${p.cliente} · remisión ${String(rem).trim()}`);
@@ -1078,19 +1103,30 @@ function Pedidos({ pedidos, setPedidos, ventas, setVentas, setPagos, pagos, clie
                 <input type="date" style={inp} value={form.fechaEntrega} onChange={e=>sf("fechaEntrega",e.target.value)}/>
               </div>
               <div><label style={lbl}>Requiere factura</label>
-                <select style={sel} value={form.factura} onChange={e=>{
-                  sf("factura",e.target.value);
-                  if(e.target.value==="si") sf("tipoPago","Transferencia SAJI");
-                }}>
+                <select style={sel} value={form.factura} onChange={e=>sf("factura",e.target.value)}>
                   <option value="no">No</option><option value="si">Sí</option>
                 </select>
               </div>
-              <div><label style={lbl}>Tipo de pago {form.factura==="si"&&<span style={{color:C.amber,fontSize:10}}>(auto: Transferencia)</span>}</label>
+              <div><label style={lbl}>Tipo de pago</label>
                 <select style={sel} value={form.tipoPago} onChange={e=>sf("tipoPago",e.target.value)}>
                   {["Efectivo","Transferencia Frasavo","Transferencia SAJI"].map(t=><option key={t}>{t}</option>)}
                 </select>
               </div>
             </div>
+            {(()=>{
+              const efectivo = String(form.tipoPago||"").toLowerCase()==="efectivo";
+              const pide = String(form.factura||"").toLowerCase()==="si";
+              const tot = (form.items||[]).reduce((s,it)=>
+                s + (parseFloat(it.cantidad)||0)*(parseFloat(it.precio)||0), 0);
+              if(!(efectivo && pide && tot >= TOPE_EFECTIVO)) return null;
+              return (
+                <div style={{background:C.redL,border:`1px solid ${C.red}44`,borderRadius:10,
+                  padding:"9px 12px",fontSize:12,color:C.red,fontWeight:600,marginTop:10}}>
+                  {fmt(tot)} en efectivo con factura. No se puede facturar efectivo desde {fmt(TOPE_EFECTIVO)}:
+                  cobra por transferencia, o la venta nacerá sin factura.
+                </div>
+              );
+            })()}
             <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",margin:"14px 0 8px"}}>
               <span style={{fontWeight:700,fontSize:13}}>🛒 Productos</span>
               <button style={{...btn(C.blue),padding:"6px 12px",fontSize:12}} onClick={addItem}>+ Producto</button>
@@ -1337,9 +1373,7 @@ function Facturacion({ ventas, setVentas, clientes, productos, logBit }) {
   const [copiado, setCopiado] = useState(false);
   const [aviso,   setAviso]   = useState("");
 
-  const porFacturar = v =>
-    String(v.tipoPago||"").toLowerCase() !== "efectivo" &&
-    ["", "pedir", ...(verPedidas?["pedida"]:[])].includes(String(v.factura||"").toLowerCase().trim());
+  const porFacturar = v => porFacturarV(v, verPedidas);
 
   const candidatas = ventas.filter(porFacturar);
   const grupoV = v => grupoDe(clientes, normCliente(v.cliente));
@@ -1350,11 +1384,13 @@ function Facturacion({ ventas, setVentas, clientes, productos, logBit }) {
   const sucursales = [...new Set(delCliente.map(v=>normCliente(v.cliente)))];
   const remisiones = Object.values(delCliente.reduce((acc,v)=>{
     const k = String(v.pedido||"").trim() || "(sin remisión)";
-    if(!acc[k]) acc[k] = { rem:k, fecha:v.fecha, items:[], total:0, suc:normCliente(v.cliente) };
+    if(!acc[k]) acc[k] = { rem:k, fecha:v.fecha, items:[], total:0, efectivo:0, suc:normCliente(v.cliente) };
     acc[k].items.push(v); acc[k].total += num(v.total);
+    if(esEfectivoV(v)) acc[k].efectivo += num(v.total);
     if((v.fecha||"") < (acc[k].fecha||"")) acc[k].fecha = v.fecha;
     return acc;
-  },{})).sort((a,b)=>(a.fecha||"").localeCompare(b.fecha||""));
+  },{})).map(r=>({...r, excede: r.efectivo >= TOPE_EFECTIVO}))
+    .sort((a,b)=>(a.fecha||"").localeCompare(b.fecha||""));
 
   const elegidas = remisiones.filter(r=>sel[r.rem]);
   const lineas = Object.values(elegidas.flatMap(r=>r.items).reduce((acc,v)=>{
@@ -1366,6 +1402,9 @@ function Facturacion({ ventas, setVentas, clientes, productos, logBit }) {
   },{})).sort((a,b)=> a.producto.localeCompare(b.producto) || a.precio-b.precio);
 
   const totalMsg = lineas.reduce((s,l)=>s+l.total,0);
+  // El tope aplica a la factura completa, no a cada remisión por separado
+  const efectivoSel = elegidas.reduce((s,r)=>s+num(r.efectivo),0);
+  const excedeSel   = efectivoSel >= TOPE_EFECTIVO;
   const f = fiscalGrupo(clientes, cli);
   const nf  = n => n.toLocaleString("es-MX",{maximumFractionDigits:2});                         // cantidades
   const nfM = n => n.toLocaleString("es-MX",{minimumFractionDigits:2,maximumFractionDigits:2}); // dinero
@@ -1408,6 +1447,10 @@ function Facturacion({ ventas, setVentas, clientes, productos, logBit }) {
     const rems = new Set(elegidas.map(r=>r.rem));
     if(!rems.size) return;
     const n = delCliente.filter(v=>rems.has(String(v.pedido||"").trim())).length;
+    if(excedeSel) return alert(
+      `No se puede pedir esta factura: lleva ${fmt(efectivoSel)} en efectivo.\n\n`+
+      `El tope para facturar efectivo es ${fmt(TOPE_EFECTIVO-1)}.\n\n`+
+      `Quita remisiones hasta bajar del tope, o cobra la diferencia por transferencia.`);
     if(!window.confirm(`¿Ya pediste esta factura?\n\n${rems.size} remisión(es) · ${n} renglón(es) · ${fmt(totalMsg)}\n\nPasarán de "Pedir" a "Pedida".`)) return;
     setVentas(vs=>vs.map(v=>(rems.has(String(v.pedido||"").trim()) && grupoV(v)===cli && porFacturar(v))
       ? {...v, factura:"Pedida"} : v));
@@ -1459,7 +1502,12 @@ function Facturacion({ ventas, setVentas, clientes, productos, logBit }) {
                 <input type="checkbox" style={{marginTop:3}} checked={!!sel[r.rem]} onChange={e=>setSel(s=>({...s,[r.rem]:e.target.checked}))}/>
                 <div style={{flex:1,minWidth:0}}>
                   <div style={{display:"flex",justifyContent:"space-between",gap:8}}>
-                    <strong style={{fontSize:13.5}}>{r.rem}</strong>
+                    <strong style={{fontSize:13.5}}>
+                      {r.rem}
+                      {r.efectivo>0&&<span style={{...badge(r.excede?C.red:C.muted),marginLeft:6,fontSize:10}}>
+                        {r.excede ? `efectivo ${fmt(r.efectivo)}` : "efectivo"}
+                      </span>}
+                    </strong>
                     <strong style={{fontSize:13.5}}>{fmt(r.total)}</strong>
                   </div>
                   <div style={{fontSize:11,color:C.muted,marginTop:2}}>
@@ -1476,6 +1524,12 @@ function Facturacion({ ventas, setVentas, clientes, productos, logBit }) {
             {!f.rfc&&(
               <div style={{background:C.amberL,border:`1px solid ${C.amber}44`,borderRadius:10,padding:"9px 12px",fontSize:12,color:C.amber,marginBottom:10}}>
                 Este cliente no tiene datos fiscales. Captúralos en Catálogos → Clientes.
+              </div>
+            )}
+            {excedeSel&&(
+              <div style={{background:C.redL,border:`1px solid ${C.red}44`,borderRadius:10,padding:"9px 12px",fontSize:12,color:C.red,marginBottom:10,fontWeight:600}}>
+                Llevas {fmt(efectivoSel)} en efectivo. No se puede facturar efectivo desde {fmt(TOPE_EFECTIVO)}:
+                quita remisiones hasta bajar de {fmt(TOPE_EFECTIVO-1)}, o cobra la diferencia por transferencia.
               </div>
             )}
             {sinClave.length>0&&(
@@ -1534,15 +1588,14 @@ function Ventas({ ventas, setVentas, clientes, productos, compras, logBit, abrir
   });
 
   // Cuántos renglones comparten remisión y cliente con el que estás editando
-  const hermanas = (soloFacturables) => {
+  const hermanas = () => {
     const rem = String(form?.pedido||"").trim();
     if(!rem || !form) return [];
     return ventas.filter(v=>String(v.pedido||"").trim()===rem
-      && normCliente(v.cliente)===normCliente(form.cliente)
-      && (!soloFacturables || String(v.tipoPago||"").toLowerCase()!=="efectivo"));
+      && normCliente(v.cliente)===normCliente(form.cliente));
   };
   const avisoRemision = (que) => {
-    const n = hermanas(que==="factura").length;
+    const n = hermanas().length;
     if(n<2) return null;
     return <div style={{fontSize:11,color:C.indigo,marginBottom:6}}>
       Se aplicará a los {n} productos de la remisión {String(form.pedido||"").trim()}.
@@ -1574,9 +1627,18 @@ function Ventas({ ventas, setVentas, clientes, productos, compras, logBit, abrir
       cliente: form.cliente.trim(),
       kg, precio, total: Math.round(kg*precio*100)/100,
       sem: weekOf(form.fecha), dia: dayOf(form.fecha), mes: monthOf(form.fecha),
-      factura: form.tipoPago==="Efectivo" ? "NA" : (form.factura||"Pedir"),
+      factura: form.factura || "NA",
       fpago: form.estatus==="Pagado" ? (form.fpago||todayStr()) : "",
     };
+    const resto = ventas.filter(v=>v.id!==reg.id
+      && String(v.pedido||"").trim()===String(reg.pedido||"").trim()
+      && normCliente(v.cliente)===normCliente(reg.cliente));
+    const exceso = excedeEfectivo([...resto, reg]);
+    if(exceso) return alert(
+      `No se puede facturar en efectivo por ${fmt(exceso)}.\n\n`+
+      `Es el total en efectivo de la remisión ${String(reg.pedido||"").trim()}, `+
+      `y el tope para facturar efectivo es ${fmt(TOPE_EFECTIVO-1)}.\n\n`+
+      `Opciones: deja la factura en "No aplica", o cambia el tipo de pago a Transferencia.`);
     if(nueva){
       setVentas(vs=>[reg,...vs]);
       logBit("Nueva venta",`${reg.pedido} · ${reg.cliente} · ${fmt(reg.total)}`);
@@ -1596,9 +1658,7 @@ function Ventas({ ventas, setVentas, clientes, productos, compras, logBit, abrir
         if(v.id===reg.id) return reg;
         if(!mismaRem(v)) return v;
         let n = v;
-        // La factura no toca los renglones de efectivo: esos van como NA
-        if(cambioFac && String(v.tipoPago||"").toLowerCase()!=="efectivo")
-          n = {...n, factura:reg.factura};
+        if(cambioFac) n = {...n, factura:reg.factura};
         if(cambioPago)
           n = {...n, estatus:reg.estatus, fpago:reg.fpago};
         return n;
@@ -1622,7 +1682,7 @@ function Ventas({ ventas, setVentas, clientes, productos, compras, logBit, abrir
     if(fProd && v.producto!==fProd) return false;
     if(fEst==="pend"  && !esPend(v)) return false;
     if(fEst==="pag"   &&  esPend(v)) return false;
-    if(fEst==="fact"  && !(String(v.tipoPago||"").toLowerCase()!=="efectivo" && ["","pedir","pedida"].includes(String(v.factura||"").toLowerCase()))) return false;
+    if(fEst==="fact"  && !porFacturarV(v, true)) return false;
     if(q){
       const t=q.toLowerCase();
       if(!`${v.pedido} ${v.cliente} ${v.producto} ${v.factura}`.toLowerCase().includes(t)) return false;
@@ -1647,7 +1707,7 @@ function Ventas({ ventas, setVentas, clientes, productos, compras, logBit, abrir
                   : fEst==="fact" ? "Total por facturar"
                   :                 "Total vendido";
   const pendT  = lista.filter(esPend).reduce((s,v)=>s+num(v.total),0);
-  const facT   = lista.filter(v=>String(v.tipoPago||"").toLowerCase()!=="efectivo" && ["","pedir","pedida"].includes(String(v.factura||"").toLowerCase())).length;
+  const facT   = lista.filter(v=>porFacturarV(v, true)).length;
 
   const cliList  = [...new Set(ventas.map(v=>normCliente(v.cliente)).filter(Boolean))].sort();
   const prodList = [...new Set(ventas.map(v=>v.producto).filter(Boolean))].sort();
@@ -1718,13 +1778,12 @@ function Ventas({ ventas, setVentas, clientes, productos, compras, logBit, abrir
   // de la venta y se aplican a todos sus productos.
   const resumenGrupo = g => {
     const pagos = [...new Set(g.items.map(v=>String(v.tipoPago||"").trim()).filter(Boolean))];
-    const facturables = g.items.filter(v=>String(v.tipoPago||"").toLowerCase()!=="efectivo");
-    const facs = [...new Set(facturables.map(v=>String(v.factura||"").trim()))];
+    const facs = [...new Set(g.items.map(v=>String(v.factura||"").trim()))];
     return {
       tipoPago: pagos.length===1 ? pagos[0] : (pagos.length ? "Mixto" : "Transferencia"),
       estatus : g.items.every(v=>!esPend(v)) ? "Pagado" : "Pendiente",
       fpago   : (g.items.find(v=>v.fpago)||{}).fpago || "",
-      factura : facturables.length ? (facs.length===1 ? facs[0] : "") : null,
+      factura : facs.length===1 ? (facs[0] || "NA") : "",
     };
   };
   // Se recarga cuando cambia la remisión abierta o cuando se edita un producto
@@ -1734,10 +1793,6 @@ function Ventas({ ventas, setVentas, clientes, productos, compras, logBit, abrir
   useEffect(()=>{ setGf(gAbierto ? resumenGrupo(gAbierto) : null); }, [gSig]);
   const sgf = (k,v) => setGf(x=>{
     const n = {...x,[k]:v};
-    if(k==="tipoPago"){
-      if(v==="Efectivo") n.factura = null;
-      else if(n.factura==null || n.factura==="NA") n.factura = "Pedir";
-    }
     if(k==="estatus"){
       if(v==="Pagado" && !n.fpago) n.fpago = todayStr();
       if(v==="Pendiente") n.fpago = "";
@@ -1747,26 +1802,31 @@ function Ventas({ ventas, setVentas, clientes, productos, compras, logBit, abrir
   const gCambios = gAbierto && gf
     && JSON.stringify(gf) !== JSON.stringify(resumenGrupo(gAbierto));
   const guardarGrupo = () => {
-    const modo = gf.factura==null ? "na"
-               : ["pedir","pedida"].includes(String(gf.factura).toLowerCase()) ? "txt" : "num";
+    const f = String(gf.factura||"").toLowerCase().trim();
+    const modo = (f==="na"||f==="pedir"||f==="pedida") ? "txt" : "num";
     if(modo==="num" && !String(gf.factura).trim())
-      return alert("Escribe el número de factura o elige Pedir / Pedida.");
+      return alert("Escribe el número de factura o elige No aplica / Pedir / Pedida.");
     const ids = new Set(gAbierto.items.map(v=>v.id));
     const est = gf.estatus;
     const fp  = est==="Pagado" ? (gf.fpago||todayStr()) : "";
-    setVentas(vs=>vs.map(v=>{
-      if(!ids.has(v.id)) return v;
+    const aplicar = v => {
       const n = {...v, estatus:est, fpago:fp};
       if(gf.tipoPago && gf.tipoPago!=="Mixto") n.tipoPago = gf.tipoPago;
-      n.factura = String(n.tipoPago||"").toLowerCase()==="efectivo"
-        ? "NA" : (gf.factura==null ? n.factura : gf.factura);
+      n.factura = gf.factura;
       return n;
-    }));
+    };
+    const exceso = excedeEfectivo(gAbierto.items.map(aplicar));
+    if(exceso) return alert(
+      `No se puede facturar en efectivo por ${fmt(exceso)}.\n\n`+
+      `El tope para facturar efectivo es ${fmt(TOPE_EFECTIVO-1)}.\n\n`+
+      `Opciones: deja la factura en "No aplica", o cambia el tipo de pago a Transferencia.`);
+    setVentas(vs=>vs.map(v=> ids.has(v.id) ? aplicar(v) : v));
     logBit("Cobro y factura",`${gAbierto.pedido} · ${gAbierto.cliente} · ${gAbierto.items.length} productos`);
   };
   const agregarA = g => { setNueva(true); setSel("nueva");
     setForm({...ventaEmpty(), pedido:g.pedido, cliente:g.cliente, fecha:g.fecha,
-             tipoPago:g.pagos[0]||"Transferencia"}); };
+             tipoPago:g.pagos[0]||"Transferencia",
+             factura:(g.facturas.length===1 ? g.facturas[0] : "NA")}); };
 
   const cols = [
     {l:"Pedido",k:"pedido"},{l:"SEM",k:"sem"},{l:"DÍA",k:"dia"},{l:"MES",k:"mes"},{l:"FECHA",k:"fecha"},
@@ -1948,9 +2008,8 @@ function Ventas({ ventas, setVentas, clientes, productos, compras, logBit, abrir
 
             {gf&&(()=>{
               const nI = gAbierto.items.length;
-              const modo = gf.factura==null ? "na"
-                         : ["pedir","pedida"].includes(String(gf.factura).toLowerCase())
-                           ? String(gf.factura).toLowerCase() : "num";
+              const f = String(gf.factura||"").toLowerCase().trim();
+              const modo = (f==="na"||f==="pedir"||f==="pedida") ? f : "num";
               return (
                 <>
                   <div style={{height:1,background:C.border,margin:"20px 0"}}/>
@@ -1987,20 +2046,29 @@ function Ventas({ ventas, setVentas, clientes, productos, compras, logBit, abrir
 
                   <div style={{marginTop:12}}>
                     <label style={lbl}>Factura</label>
-                    {modo==="na"
-                      ? <div style={{...inp,background:"#fafafa",color:C.muted}}>NA — el efectivo no aplica factura</div>
-                      : <>
-                          <div style={{display:"flex",gap:6,marginBottom:8,flexWrap:"wrap"}}>
-                            {["Pedir","Pedida"].map(o=>(
-                              <button key={o} style={nb(modo===o.toLowerCase())} onClick={()=>sgf("factura",o)}>{o}</button>
-                            ))}
-                            <button style={nb(modo==="num")} onClick={()=>sgf("factura","")}>Con número</button>
-                          </div>
-                          {modo==="num"&&(
-                            <input style={inp} placeholder="Ej. F25" value={gf.factura||""}
-                              onChange={e=>sgf("factura",e.target.value)}/>
-                          )}
-                        </>}
+                    <div style={{display:"flex",gap:6,marginBottom:8,flexWrap:"wrap"}}>
+                      <button style={nb(modo==="na")} onClick={()=>sgf("factura","NA")}>No aplica</button>
+                      {["Pedir","Pedida"].map(o=>(
+                        <button key={o} style={nb(modo===o.toLowerCase())} onClick={()=>sgf("factura",o)}>{o}</button>
+                      ))}
+                      <button style={nb(modo==="num")} onClick={()=>sgf("factura","")}>Con número</button>
+                    </div>
+                    {modo==="num"&&(
+                      <input style={inp} placeholder="Ej. F25" value={gf.factura||""}
+                        onChange={e=>sgf("factura",e.target.value)}/>
+                    )}
+                    {(()=>{
+                      const sim = gAbierto.items.map(v=>({
+                        ...v, factura:gf.factura,
+                        tipoPago:(gf.tipoPago&&gf.tipoPago!=="Mixto")?gf.tipoPago:v.tipoPago }));
+                      const ex = excedeEfectivo(sim);
+                      return ex ? (
+                        <div style={{marginTop:8,padding:"9px 12px",background:C.redL,
+                          borderRadius:10,fontSize:11.5,color:C.red,fontWeight:600}}>
+                          {fmt(ex)} en efectivo: no se puede facturar desde {fmt(TOPE_EFECTIVO)}.
+                          Deja la factura en No aplica o cobra por transferencia.
+                        </div>) : null;
+                    })()}
                   </div>
                 </>
               );
@@ -2101,19 +2169,22 @@ function Ventas({ ventas, setVentas, clientes, productos, compras, logBit, abrir
             <div style={{marginTop:12}}>
               <label style={lbl}>Factura</label>
               {avisoRemision("factura")}
-              {form.tipoPago==="Efectivo"
-                ? <div style={{...inp,background:"#fafafa",color:C.muted}}>NA — el efectivo no aplica factura</div>
-                : <>
-                    <div style={{display:"flex",gap:6,marginBottom:8,flexWrap:"wrap"}}>
-                      {["Pedir","Pedida"].map(o=>(
-                        <button key={o} style={nb(String(form.factura).toLowerCase()===o.toLowerCase())} onClick={()=>sf("factura",o)}>{o}</button>
-                      ))}
-                      <button style={nb(!["pedir","pedida"].includes(String(form.factura).toLowerCase()))} onClick={()=>sf("factura","")}>Con número</button>
-                    </div>
-                    {!["pedir","pedida"].includes(String(form.factura).toLowerCase())&&(
-                      <input style={inp} placeholder="Ej. F25" value={form.factura||""} onChange={e=>sf("factura",e.target.value)}/>
-                    )}
-                  </>}
+              {(()=>{
+                const f = String(form.factura||"").toLowerCase().trim();
+                const modo = f==="na" ? "na" : (f==="pedir"||f==="pedida") ? f : "num";
+                return (<>
+                  <div style={{display:"flex",gap:6,marginBottom:8,flexWrap:"wrap"}}>
+                    <button style={nb(modo==="na")} onClick={()=>sf("factura","NA")}>No aplica</button>
+                    {["Pedir","Pedida"].map(o=>(
+                      <button key={o} style={nb(modo===o.toLowerCase())} onClick={()=>sf("factura",o)}>{o}</button>
+                    ))}
+                    <button style={nb(modo==="num")} onClick={()=>sf("factura","")}>Con número</button>
+                  </div>
+                  {modo==="num"&&(
+                    <input style={inp} placeholder="Ej. F25" value={form.factura||""} onChange={e=>sf("factura",e.target.value)}/>
+                  )}
+                </>);
+              })()}
             </div>
 
             <div style={{display:"flex",justifyContent:"space-between",gap:8,marginTop:24,flexWrap:"wrap"}}>
