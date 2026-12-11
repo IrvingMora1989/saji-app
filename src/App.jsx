@@ -262,6 +262,7 @@ const ICONS = {
   down:"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3",
   up:"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12",
   out:"M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9",
+  mail:"M3 5h18v14H3zM3 6l9 7 9-7",
 };
 const Icon = ({ n, s=16, c="currentColor" }) => (
   <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" style={{flexShrink:0}}><path d={ICONS[n]}/></svg>
@@ -1371,7 +1372,6 @@ function Facturacion({ ventas, setVentas, clientes, productos, logBit }) {
   const [sel,   setSel]   = useState({});     // { remision: true }
   const [verPedidas, setVerPedidas] = useState(false);
   const [copiado, setCopiado] = useState(false);
-  const [nFac,    setNFac]    = useState("");   // número de factura ya emitida
   const [aviso,   setAviso]   = useState("");
 
   const porFacturar = v => porFacturarV(v, verPedidas);
@@ -1444,61 +1444,7 @@ function Facturacion({ ventas, setVentas, clientes, productos, logBit }) {
   };
   const porWhats = () => window.open(`https://wa.me/?text=${encodeURIComponent(texto)}`,"_blank");
 
-  // ── Enviar la factura al cliente ────────────────────────────────────────────
-  // El PDF y el XML los adjunta Irving: una página web no puede meter archivos
-  // al correo. Lo que se automatiza es el destinatario, el asunto y el cuerpo,
-  // que es donde se cuelan los errores de dedo en remisión y fecha.
-  const fechaCorta = d => { const p=String(d||"").split("-");
-    return p.length===3 ? `${p[2]}/${p[1]}/${p[0].slice(2)}` : String(d||""); };
-  const rems      = elegidas.map(r=>r.rem);
-  const fechaFac  = elegidas.map(r=>r.fecha).filter(Boolean).sort().slice(-1)[0] || "";
-  const asuntoFac = !rems.length ? "" :
-    `Factura ${rems.length>1?"pedidos":"pedido"} ${rems.join(", ")} ${fechaCorta(fechaFac)}`;
-  const cuerpoFac = () => {
-    const L = ["Buenas tardes,", ""];
-    L.push(`Se comparte factura${nFac.trim()?` ${nFac.trim()}`:""} correspondiente a:`);
-    L.push("");
-    elegidas.forEach(r=>L.push(`Remisión ${r.rem} del ${fechaCorta(r.fecha)} — $${nfM(r.total)}`));
-    if(elegidas.length>1){ L.push(""); L.push(`Total: $${nfM(totalMsg)}`); }
-    L.push(""); L.push("Saludos."); L.push("SAJI Group");
-    return L.join("\n");
-  };
-  const enviarAlCliente = () => {
-    if(!elegidas.length) return;
-    if(!f.correo) return alert(
-      `${cli} no tiene correo registrado.\n\nCaptúralo en Catálogos → Clientes → ${cli} → Correo para enviar la factura.`);
-    const num = nFac.trim();
-    if(!num) return alert("Escribe el número de factura (ej. F-146) antes de enviarla.");
-    // De paso queda capturada en las ventas: es el mismo dato
-    const setR = new Set(rems);
-    setVentas(vs=>vs.map(v=>(setR.has(String(v.pedido||"").trim()) && grupoV(v)===cli)
-      ? {...v, factura:num} : v));
-    logBit("Envió factura",`${cli} · ${num} · remisiones ${rems.join(", ")} · ${fmt(totalMsg)}`);
-    window.open("https://mail.google.com/mail/?view=cm&fs=1"
-      + `&to=${encodeURIComponent(f.correo)}`
-      + `&su=${encodeURIComponent(asuntoFac)}`
-      + `&body=${encodeURIComponent(cuerpoFac())}`, "_blank");
-    setAviso(`Correo listo para ${f.correo}. Adjunta el PDF y el XML antes de enviarlo.`);
-    setTimeout(()=>setAviso(""),8000);
-  };
-
-  const marcarPedidas = () => {
-    const rems = new Set(elegidas.map(r=>r.rem));
-    if(!rems.size) return;
-    const n = delCliente.filter(v=>rems.has(String(v.pedido||"").trim())).length;
-    if(excedeSel) return alert(
-      `No se puede pedir esta factura: lleva ${fmt(efectivoSel)} en efectivo.\n\n`+
-      `El tope para facturar efectivo es ${fmt(TOPE_EFECTIVO-1)}.\n\n`+
-      `Quita remisiones hasta bajar del tope, o cobra la diferencia por transferencia.`);
-    if(!window.confirm(`¿Ya pediste esta factura?\n\n${rems.size} remisión(es) · ${n} renglón(es) · ${fmt(totalMsg)}\n\nPasarán de "Pedir" a "Pedida".`)) return;
-    setVentas(vs=>vs.map(v=>(rems.has(String(v.pedido||"").trim()) && grupoV(v)===cli && porFacturar(v))
-      ? {...v, factura:"Pedida"} : v));
-    logBit("Pidió factura",`${cli} · remisiones ${[...rems].join(", ")} · ${fmt(totalMsg)}`);
-    setSel({}); setAviso(`Listo: ${rems.size} remisión(es) quedaron como "Pedida".`);
-    setTimeout(()=>setAviso(""),4000);
-  };
-
-  const togglePick = c => { setCli(c); setSel({}); setNFac(""); };
+  const togglePick = c => { setCli(c); setSel({}); };
   const todas  = () => setSel(Object.fromEntries(remisiones.map(r=>[r.rem,true])));
   const ningun = () => setSel({});
 
@@ -1585,45 +1531,6 @@ function Facturacion({ ventas, setVentas, clientes, productos, logBit }) {
             </div>
           </div>
 
-          <div style={card}>
-            <h3 style={h3s}>Enviar la factura al cliente</h3>
-            <p style={{fontSize:12,color:C.muted,margin:"0 0 12px"}}>
-              Cuando tu contador ya te mandó el PDF y el XML, captura aquí el número y la app
-              arma el correo. Tú solo adjuntas los dos archivos.
-            </p>
-            {!f.correo&&(
-              <div style={{background:C.amberL,border:`1px solid ${C.amber}44`,borderRadius:10,padding:"9px 12px",fontSize:12,color:C.amber,marginBottom:10}}>
-                {cli} no tiene correo registrado. Captúralo en Catálogos → Clientes.
-              </div>
-            )}
-            <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(230px,1fr))",gap:12}}>
-              <div><label style={lbl}>Número de factura</label>
-                <input style={inp} placeholder="F-146" value={nFac} onChange={e=>setNFac(e.target.value)}/>
-              </div>
-              <div><label style={lbl}>Se envía a</label>
-                <div style={{...inp,background:"#fafafa",color:f.correo?C.text:C.mutedL,
-                  overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>
-                  {f.correo || "sin correo registrado"}
-                </div>
-              </div>
-            </div>
-            {!!elegidas.length&&(
-              <div style={{marginTop:12,padding:"10px 14px",background:"#fafafa",borderRadius:10,fontSize:12,lineHeight:1.6}}>
-                <div style={{color:C.muted,fontSize:10.5,letterSpacing:.4}}>ASUNTO</div>
-                <div style={{fontWeight:600,marginTop:3}}>{asuntoFac}</div>
-                <div style={{color:C.muted,fontSize:10.5,letterSpacing:.4,marginTop:10}}>MENSAJE</div>
-                <div style={{whiteSpace:"pre-wrap",fontFamily:"ui-monospace,Menlo,monospace",fontSize:11.5,marginTop:3}}>{cuerpoFac()}</div>
-              </div>
-            )}
-            <div style={{display:"flex",gap:8,marginTop:12,flexWrap:"wrap"}}>
-              <button style={btn(C.green)} disabled={!elegidas.length} onClick={enviarAlCliente}>
-                Abrir correo en Gmail
-              </button>
-            </div>
-            <p style={{fontSize:11,color:C.muted,margin:"10px 0 0"}}>
-              Al abrirlo, el número de factura queda guardado en las ventas de {elegidas.length===1?"la remisión seleccionada":"las remisiones seleccionadas"}.
-            </p>
-          </div>
         </div>
       )}
     </div>
@@ -2373,6 +2280,279 @@ function ComboGasto({ valor, onElegir, historial }) {
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+// ════════════════════════════════════════════════════════════════════════════════
+// ENVIAR FACTURAS  (mandar al cliente el PDF y el XML que ya emitió el contador)
+// ════════════════════════════════════════════════════════════════════════════════
+const esNumFactura = f => { const x = String(f||"").trim().toLowerCase();
+  return x!=="" && x!=="na" && x!=="pedir" && x!=="pedida"; };
+
+function EnviarFacturas({ ventas, setVentas, clientes, logBit }) {
+  const [estado, setEstado] = useState("porEnviar");
+  const [q,      setQ]      = useState("");
+  const [nums,   setNums]   = useState({});   // borrador del número por grupo
+  const [aviso,  setAviso]  = useState("");
+
+  const fechaCorta = d => { const p=String(d||"").split("-");
+    return p.length===3 ? `${p[2]}/${p[1]}/${p[0].slice(2)}` : String(d||""); };
+
+  // Una factura puede cubrir varias remisiones: se agrupan por cliente y número.
+  // Las que todavía no tienen número van sueltas, una por remisión.
+  const grupos = (()=>{
+    const m = new Map();
+    ventas.forEach(v=>{
+      const f = String(v.factura||"").trim();
+      if(!esNumFactura(f) && f.toLowerCase()!=="pedida") return;   // NA, Pedir o vacío: no van aquí
+      const cli = grupoDe(clientes, normCliente(v.cliente)) || normCliente(v.cliente);
+      const k = esNumFactura(f) ? `n|${cli}|${f.toLowerCase()}`
+                                : `r|${cli}|${String(v.pedido||"").trim()}`;
+      if(!m.has(k)) m.set(k,{ key:k, cli, factura:esNumFactura(f)?f:"", items:[],
+                              rems:new Set(), total:0, fecha:"", enviada:"" });
+      const g = m.get(k);
+      g.items.push(v); g.total += num(v.total);
+      g.rems.add(String(v.pedido||"").trim());
+      if((v.fecha||"") > g.fecha) g.fecha = v.fecha||"";
+      if(v.enviada && v.enviada > g.enviada) g.enviada = v.enviada;
+      return;
+    });
+    return [...m.values()]
+      .map(g=>({...g, rems:[...g.rems].sort(), correo:(fiscalGrupo(clientes,g.cli)||{}).correo||"" }))
+      .sort((a,b)=>(b.fecha||"").localeCompare(a.fecha||""));
+  })();
+
+  // Las facturas de antes de este módulo ya las mandaste a mano, no son pendientes.
+  // Por eso la lista arranca en los últimos 60 días; buscando se ven todas.
+  const desde = (()=>{ const d=new Date(); d.setDate(d.getDate()-60); return d.toISOString().slice(0,10); })();
+  const buscando = q.trim().length>0;
+  const recientes = grupos.filter(g=>buscando || (g.fecha||"") >= desde);
+  const viejas = grupos.filter(g=>!g.enviada && (g.fecha||"") < desde).length;
+
+  const cuenta = e => recientes.filter(g=>
+      e==="enviadas"  ? !!g.enviada
+    : e==="sinNumero" ? (!g.enviada && !g.factura)
+    :                   (!g.enviada && !!g.factura)).length;
+
+  const lista = recientes.filter(g=>{
+    const ok = estado==="enviadas"  ? !!g.enviada
+             : estado==="sinNumero" ? (!g.enviada && !g.factura)
+             :                        (!g.enviada && !!g.factura);
+    if(!ok) return false;
+    const t = q.trim().toLowerCase();
+    if(!t) return true;
+    return g.cli.toLowerCase().includes(t) || g.rems.join(" ").includes(t)
+        || String(g.factura).toLowerCase().includes(t);
+  });
+
+  const asuntoDe = g => `Factura ${g.rems.length>1?"pedidos":"pedido"} ${g.rems.join(", ")} ${fechaCorta(g.fecha)}`;
+  const cuerpoDe = (g, numero) => {
+    const L = ["Buenas tardes,", ""];
+    L.push(`Se comparte factura${numero?` ${numero}`:""} correspondiente a:`);
+    L.push("");
+    const porRem = {};
+    g.items.forEach(v=>{ const r=String(v.pedido||"").trim();
+      porRem[r] = porRem[r] || { fecha:v.fecha, total:0 };
+      porRem[r].total += num(v.total);
+      if((v.fecha||"") > (porRem[r].fecha||"")) porRem[r].fecha = v.fecha; });
+    Object.entries(porRem).forEach(([r,d])=>
+      L.push(`Remisión ${r} del ${fechaCorta(d.fecha)} — $${d.total.toLocaleString("es-MX",{minimumFractionDigits:2,maximumFractionDigits:2})}`));
+    if(Object.keys(porRem).length>1){ L.push("");
+      L.push(`Total: $${g.total.toLocaleString("es-MX",{minimumFractionDigits:2,maximumFractionDigits:2})}`); }
+    L.push(""); L.push("Saludos."); L.push("SAJI Group");
+    return L.join("\n");
+  };
+
+  const numeroDe = g => (nums[g.key] !== undefined ? nums[g.key] : g.factura);
+  const correoOk = c => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(c||"").trim());
+
+  // Un enlace real abre mejor que window.open, que los navegadores bloquean
+  const urlGmail = (g, numero) =>
+    "https://mail.google.com/mail/?view=cm&fs=1"
+    + `&to=${encodeURIComponent(g.correo)}`
+    + `&su=${encodeURIComponent(asuntoDe(g))}`
+    + `&body=${encodeURIComponent(cuerpoDe(g, numero))}`;
+  const urlMailto = (g, numero) =>
+    `mailto:${String(g.correo).trim()}`
+    + `?subject=${encodeURIComponent(asuntoDe(g))}`
+    + `&body=${encodeURIComponent(cuerpoDe(g, numero))}`;
+
+  const ids = g => new Set(g.items.map(v=>v.id));
+  const guardarNumero = g => {
+    const n = String(numeroDe(g)||"").trim();
+    if(!n) return alert("Escribe el número de la factura.");
+    const s = ids(g);
+    setVentas(vs=>vs.map(v=>s.has(v.id)?{...v,factura:n}:v));
+    logBit("Capturó factura",`${g.cli} · ${n} · remisiones ${g.rems.join(", ")}`);
+    setNums(x=>{ const y={...x}; delete y[g.key]; return y; });
+    mostrar(`Factura ${n} guardada en ${g.items.length} renglón(es).`);
+  };
+  const marcarEnviada = g => {
+    const s = ids(g), hoy = todayStr();
+    setVentas(vs=>vs.map(v=>s.has(v.id)?{...v,enviada:hoy}:v));
+    logBit("Envió factura",`${g.cli} · ${g.factura} · remisiones ${g.rems.join(", ")} · ${fmt(g.total)}`);
+    mostrar(`${g.factura} marcada como enviada a ${g.cli}.`);
+  };
+  const deshacerEnvio = g => {
+    const s = ids(g);
+    setVentas(vs=>vs.map(v=>s.has(v.id)?{...v,enviada:""}:v));
+    mostrar(`${g.factura} regresó a pendientes.`);
+  };
+  const marcarTodas = () => {
+    const gs = lista.filter(g=>!g.enviada && g.factura);
+    if(!gs.length) return;
+    if(!window.confirm(
+      `¿Marcar ${gs.length} factura${gs.length===1?"":"s"} como ya enviada${gs.length===1?"":"s"}?\n\n`+
+      `Úsalo para las que mandaste a mano antes de tener este módulo. No manda ningún correo.`)) return;
+    const s = new Set(gs.flatMap(g=>g.items.map(v=>v.id))), hoy = todayStr();
+    setVentas(vs=>vs.map(v=>s.has(v.id)?{...v,enviada:hoy}:v));
+    logBit("Marcó facturas enviadas",`${gs.length} factura(s)`);
+    mostrar(`${gs.length} factura(s) quedaron como enviadas.`);
+  };
+  const copiar = async (g,n) => {
+    const t = `${asuntoDe(g)}\n\n${cuerpoDe(g,n)}`;
+    try { await navigator.clipboard.writeText(t); }
+    catch { const e=document.createElement("textarea"); e.value=t; document.body.appendChild(e); e.select(); document.execCommand("copy"); e.remove(); }
+    mostrar("Asunto y mensaje copiados.");
+  };
+  const mostrar = t => { setAviso(t); setTimeout(()=>setAviso(""),4000); };
+
+  return (
+    <div>
+      <PageHead titulo="Enviar facturas" sub="Manda al cliente el PDF y el XML que ya emitió tu contador"/>
+
+      <div className="saji-chips" style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:12}}>
+        {[["porEnviar","Por enviar"],["sinNumero","Falta el número"],["enviadas","Enviadas"]].map(([k,t])=>(
+          <button key={k} style={nb(estado===k)} onClick={()=>setEstado(k)}>{t} {cuenta(k)}</button>
+        ))}
+      </div>
+
+      <input style={{...inp,marginBottom:12}} placeholder="Buscar por cliente, remisión o factura"
+        value={q} onChange={e=>setQ(e.target.value)}/>
+
+      {!buscando && viejas>0 && estado!=="enviadas" && (
+        <div style={{fontSize:11.5,color:C.muted,marginBottom:12}}>
+          Se muestran los últimos 60 días. Hay {viejas} más de antes; búscalas por cliente o remisión si necesitas alguna.
+        </div>
+      )}
+
+      {aviso&&<div style={{background:C.greenL,border:`1px solid ${C.greenM}`,borderRadius:10,
+        padding:"9px 12px",fontSize:12,color:C.green,fontWeight:600,marginBottom:12}}>{aviso}</div>}
+
+      {estado==="porEnviar" && lista.filter(g=>!g.enviada&&g.factura).length>2 && (
+        <div style={{...card,marginBottom:12,display:"flex",justifyContent:"space-between",
+          alignItems:"center",gap:10,flexWrap:"wrap",padding:"12px 16px"}}>
+          <div style={{fontSize:12,color:C.muted}}>
+            ¿Ya mandaste varias de estas a mano? Límpialas de un golpe, no se envía ningún correo.
+          </div>
+          <button style={btnO(C.muted)} onClick={marcarTodas}>
+            Marcar las {lista.filter(g=>!g.enviada&&g.factura).length} como enviadas
+          </button>
+        </div>
+      )}
+
+      {lista.length===0 && (
+        <div style={{...card,textAlign:"center",color:C.muted,fontSize:13,padding:"30px 20px"}}>
+          {estado==="porEnviar" ? "No tienes facturas pendientes de enviar."
+           : estado==="sinNumero" ? "No hay facturas esperando número."
+           : "Todavía no has enviado ninguna factura desde aquí."}
+        </div>
+      )}
+
+      {lista.map(g=>{
+        const n = numeroDe(g);
+        const falta = !g.factura;
+        return (
+          <div key={g.key} style={{...card,marginBottom:12}}>
+            <div style={{display:"flex",justifyContent:"space-between",gap:10,flexWrap:"wrap",alignItems:"flex-start"}}>
+              <div style={{minWidth:0}}>
+                <div style={{fontWeight:700,fontSize:15}}>{g.cli}</div>
+                <div style={{fontSize:11.5,color:C.muted,marginTop:3}}>
+                  {g.rems.length>1?"Remisiones":"Remisión"} {g.rems.join(", ")} · {fechaCorta(g.fecha)} · {g.items.length} {g.items.length===1?"renglón":"renglones"}
+                </div>
+              </div>
+              <div style={{textAlign:"right"}}>
+                <div style={{fontWeight:700,fontSize:15}}>{fmt(g.total)}</div>
+                {g.enviada
+                  ? <div style={{fontSize:11,color:C.green,fontWeight:600}}>Enviada {fechaCorta(g.enviada)}</div>
+                  : falta
+                    ? <div style={{fontSize:11,color:C.amber,fontWeight:600}}>Falta el número</div>
+                    : <div style={{fontSize:11,color:C.indigo,fontWeight:600}}>{g.factura}</div>}
+              </div>
+            </div>
+
+            {!g.enviada&&(
+              <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(230px,1fr))",gap:12,marginTop:14}}>
+                <div><label style={lbl}>Número de factura</label>
+                  <input style={inp} placeholder="F-146" value={n}
+                    onChange={e=>setNums(x=>({...x,[g.key]:e.target.value}))}/>
+                </div>
+                <div><label style={lbl}>Se envía a</label>
+                  <div style={{...inp,background:"#fafafa",fontSize:13,
+                    color: g.correo ? (correoOk(g.correo)?C.text:C.red) : C.mutedL,
+                    overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>
+                    {g.correo || "sin correo registrado"}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {!g.enviada && g.correo && !correoOk(g.correo) && (
+              <div style={{background:C.redL,border:`1px solid ${C.red}44`,borderRadius:10,
+                padding:"9px 12px",fontSize:11.5,color:C.red,marginTop:10,fontWeight:600}}>
+                Ese correo está incompleto, le falta el @ o el dominio. Corrígelo en Catálogos → Clientes.
+              </div>
+            )}
+            {!g.enviada && !g.correo && (
+              <div style={{background:C.amberL,border:`1px solid ${C.amber}44`,borderRadius:10,
+                padding:"9px 12px",fontSize:11.5,color:C.amber,marginTop:10}}>
+                {g.cli} no tiene correo. Captúralo en Catálogos → Clientes.
+              </div>
+            )}
+
+            {!g.enviada&&(
+              <details style={{marginTop:12}}>
+                <summary style={{cursor:"pointer",fontSize:12,color:C.muted}}>Ver el correo</summary>
+                <div style={{marginTop:8,padding:"10px 14px",background:"#fafafa",borderRadius:10,fontSize:12,lineHeight:1.6}}>
+                  <div style={{color:C.muted,fontSize:10.5,letterSpacing:.4}}>ASUNTO</div>
+                  <div style={{fontWeight:600,marginTop:3}}>{asuntoDe(g)}</div>
+                  <div style={{color:C.muted,fontSize:10.5,letterSpacing:.4,marginTop:10}}>MENSAJE</div>
+                  <div style={{whiteSpace:"pre-wrap",fontFamily:"ui-monospace,Menlo,monospace",fontSize:11.5,marginTop:3}}>{cuerpoDe(g,n)}</div>
+                </div>
+              </details>
+            )}
+
+            <div style={{display:"flex",gap:8,marginTop:14,flexWrap:"wrap"}}>
+              {g.enviada ? (
+                <button style={btnO(C.muted)} onClick={()=>deshacerEnvio(g)}>Regresar a pendientes</button>
+              ) : falta && String(n).trim() ? (
+                <button style={btn(C.indigo)} onClick={()=>guardarNumero(g)}>Guardar número</button>
+              ) : (<>
+                <a href={correoOk(g.correo)&&String(n).trim() ? urlGmail(g,String(n).trim()) : undefined}
+                   target="_blank" rel="noopener noreferrer"
+                   onClick={()=>{ if(String(n).trim() && String(n).trim()!==g.factura) guardarNumero(g); }}
+                   style={{...btn(C.green),textDecoration:"none",display:"inline-block",
+                     opacity:(correoOk(g.correo)&&String(n).trim())?1:.45,
+                     pointerEvents:(correoOk(g.correo)&&String(n).trim())?"auto":"none"}}>
+                  Abrir en Gmail
+                </a>
+                <a href={correoOk(g.correo)&&String(n).trim() ? urlMailto(g,String(n).trim()) : undefined}
+                   style={{...btnO(C.indigo),textDecoration:"none",display:"inline-block",
+                     opacity:(correoOk(g.correo)&&String(n).trim())?1:.45,
+                     pointerEvents:(correoOk(g.correo)&&String(n).trim())?"auto":"none"}}>
+                  Otro correo
+                </a>
+                <button style={btnO(C.muted)} onClick={()=>copiar(g,String(n).trim())}>Copiar</button>
+                <button style={{...btn(C.amber),marginLeft:"auto"}} disabled={!String(n).trim()}
+                  onClick={()=>{ if(String(n).trim()!==g.factura) guardarNumero(g); marcarEnviada({...g,factura:String(n).trim()}); }}>
+                  Marcar enviada
+                </button>
+              </>)}
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -4099,7 +4279,7 @@ export default function App() {
           { id:"inventarios", label:"Inventarios", icon:"box" },
         ]}]
     : [
-        { g:"General",   items:[{ id:"dashboard", label:"Inicio", icon:"home" },{ id:"pedidos", label:"Pedidos", icon:"list" },{ id:"ventas", label:"Ventas", icon:"leaf" },{ id:"facturacion", label:"Facturación", icon:"book" }] },
+        { g:"General",   items:[{ id:"dashboard", label:"Inicio", icon:"home" },{ id:"pedidos", label:"Pedidos", icon:"list" },{ id:"ventas", label:"Ventas", icon:"leaf" },{ id:"facturacion", label:"Facturación", icon:"book" },{ id:"envios", label:"Enviar facturas", icon:"mail" }] },
         { g:"Operación", items:[{ id:"gastos", label:"Gastos", icon:"wallet" },{ id:"fruta", label:"Proveedor", icon:"truck" },{ id:"inventarios", label:"Inventarios", icon:"box" }] },
         { g:"Sistema",   items:[{ id:"catalogos", label:"Catálogos", icon:"layers" },{ id:"bitacora", label:"Bitácora", icon:"book" }] },
       ];
@@ -4181,6 +4361,7 @@ export default function App() {
           {tab==="ventas"      && rol==="admin" && <Ventas ventas={ventas} setVentas={setVentas} clientes={clientes} productos={productos} compras={fruta.filter(f=>!f.tipo)} logBit={logBit}
               abrirVenta={ventaAbrir} onAbierta={()=>setVentaAbrir(null)}/>}
           {tab==="facturacion" && rol==="admin" && <Facturacion ventas={ventas} setVentas={setVentas} clientes={clientes} productos={productos} logBit={logBit}/>}
+          {tab==="envios" && rol==="admin" && <EnviarFacturas ventas={ventas} setVentas={setVentas} clientes={clientes} logBit={logBit}/>}
           {tab==="gastos"      && rol==="admin" && <Gastos gastos={gastos} setGastos={setGastos} logBit={logBit}/>}
           {tab==="fruta"       && rol==="admin" && <Fruta fruta={fruta} setFruta={setFruta} productos={productos} proveedores={proveedores} logBit={logBit}/>}
           {tab==="inventarios" && <Inventarios inventario={inventario} setInventario={setInventario} logBit={logBit}/>}
