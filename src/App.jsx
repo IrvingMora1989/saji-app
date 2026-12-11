@@ -389,7 +389,7 @@ const grupoDe = (clientes, nombre) => {
 const fiscalGrupo = (clientes, grupo) => {
   const miembros = (clientes||[]).filter(c => typeof c === "object" && grupoDe(clientes, cliNom(c)) === grupo);
   const out = { nombre:grupo };
-  ["razonSocial","rfc","cp","regimen","usoCFDI","formaPago"].forEach(k=>{
+  ["razonSocial","rfc","cp","regimen","usoCFDI","formaPago","correo"].forEach(k=>{
     const v = miembros.map(m=>m[k]).find(x=>x && String(x).trim());
     if(v) out[k] = v;
   });
@@ -1371,6 +1371,7 @@ function Facturacion({ ventas, setVentas, clientes, productos, logBit }) {
   const [sel,   setSel]   = useState({});     // { remision: true }
   const [verPedidas, setVerPedidas] = useState(false);
   const [copiado, setCopiado] = useState(false);
+  const [nFac,    setNFac]    = useState("");   // número de factura ya emitida
   const [aviso,   setAviso]   = useState("");
 
   const porFacturar = v => porFacturarV(v, verPedidas);
@@ -1443,6 +1444,44 @@ function Facturacion({ ventas, setVentas, clientes, productos, logBit }) {
   };
   const porWhats = () => window.open(`https://wa.me/?text=${encodeURIComponent(texto)}`,"_blank");
 
+  // ── Enviar la factura al cliente ────────────────────────────────────────────
+  // El PDF y el XML los adjunta Irving: una página web no puede meter archivos
+  // al correo. Lo que se automatiza es el destinatario, el asunto y el cuerpo,
+  // que es donde se cuelan los errores de dedo en remisión y fecha.
+  const fechaCorta = d => { const p=String(d||"").split("-");
+    return p.length===3 ? `${p[2]}/${p[1]}/${p[0].slice(2)}` : String(d||""); };
+  const rems      = elegidas.map(r=>r.rem);
+  const fechaFac  = elegidas.map(r=>r.fecha).filter(Boolean).sort().slice(-1)[0] || "";
+  const asuntoFac = !rems.length ? "" :
+    `Factura ${rems.length>1?"pedidos":"pedido"} ${rems.join(", ")} ${fechaCorta(fechaFac)}`;
+  const cuerpoFac = () => {
+    const L = ["Buenas tardes,", ""];
+    L.push(`Se comparte factura${nFac.trim()?` ${nFac.trim()}`:""} correspondiente a:`);
+    L.push("");
+    elegidas.forEach(r=>L.push(`Remisión ${r.rem} del ${fechaCorta(r.fecha)} — $${nfM(r.total)}`));
+    if(elegidas.length>1){ L.push(""); L.push(`Total: $${nfM(totalMsg)}`); }
+    L.push(""); L.push("Saludos."); L.push("SAJI Group");
+    return L.join("\n");
+  };
+  const enviarAlCliente = () => {
+    if(!elegidas.length) return;
+    if(!f.correo) return alert(
+      `${cli} no tiene correo registrado.\n\nCaptúralo en Catálogos → Clientes → ${cli} → Correo para enviar la factura.`);
+    const num = nFac.trim();
+    if(!num) return alert("Escribe el número de factura (ej. F-146) antes de enviarla.");
+    // De paso queda capturada en las ventas: es el mismo dato
+    const setR = new Set(rems);
+    setVentas(vs=>vs.map(v=>(setR.has(String(v.pedido||"").trim()) && grupoV(v)===cli)
+      ? {...v, factura:num} : v));
+    logBit("Envió factura",`${cli} · ${num} · remisiones ${rems.join(", ")} · ${fmt(totalMsg)}`);
+    window.open("https://mail.google.com/mail/?view=cm&fs=1"
+      + `&to=${encodeURIComponent(f.correo)}`
+      + `&su=${encodeURIComponent(asuntoFac)}`
+      + `&body=${encodeURIComponent(cuerpoFac())}`, "_blank");
+    setAviso(`Correo listo para ${f.correo}. Adjunta el PDF y el XML antes de enviarlo.`);
+    setTimeout(()=>setAviso(""),8000);
+  };
+
   const marcarPedidas = () => {
     const rems = new Set(elegidas.map(r=>r.rem));
     if(!rems.size) return;
@@ -1459,7 +1498,7 @@ function Facturacion({ ventas, setVentas, clientes, productos, logBit }) {
     setTimeout(()=>setAviso(""),4000);
   };
 
-  const togglePick = c => { setCli(c); setSel({}); };
+  const togglePick = c => { setCli(c); setSel({}); setNFac(""); };
   const todas  = () => setSel(Object.fromEntries(remisiones.map(r=>[r.rem,true])));
   const ningun = () => setSel({});
 
@@ -1544,6 +1583,46 @@ function Facturacion({ ventas, setVentas, clientes, productos, logBit }) {
               <button style={btnO(C.green)} disabled={!texto} onClick={porWhats}>WhatsApp</button>
               <button style={btn(C.amber)} disabled={!elegidas.length} onClick={marcarPedidas}>Factura pedida</button>
             </div>
+          </div>
+
+          <div style={card}>
+            <h3 style={h3s}>Enviar la factura al cliente</h3>
+            <p style={{fontSize:12,color:C.muted,margin:"0 0 12px"}}>
+              Cuando tu contador ya te mandó el PDF y el XML, captura aquí el número y la app
+              arma el correo. Tú solo adjuntas los dos archivos.
+            </p>
+            {!f.correo&&(
+              <div style={{background:C.amberL,border:`1px solid ${C.amber}44`,borderRadius:10,padding:"9px 12px",fontSize:12,color:C.amber,marginBottom:10}}>
+                {cli} no tiene correo registrado. Captúralo en Catálogos → Clientes.
+              </div>
+            )}
+            <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(230px,1fr))",gap:12}}>
+              <div><label style={lbl}>Número de factura</label>
+                <input style={inp} placeholder="F-146" value={nFac} onChange={e=>setNFac(e.target.value)}/>
+              </div>
+              <div><label style={lbl}>Se envía a</label>
+                <div style={{...inp,background:"#fafafa",color:f.correo?C.text:C.mutedL,
+                  overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>
+                  {f.correo || "sin correo registrado"}
+                </div>
+              </div>
+            </div>
+            {!!elegidas.length&&(
+              <div style={{marginTop:12,padding:"10px 14px",background:"#fafafa",borderRadius:10,fontSize:12,lineHeight:1.6}}>
+                <div style={{color:C.muted,fontSize:10.5,letterSpacing:.4}}>ASUNTO</div>
+                <div style={{fontWeight:600,marginTop:3}}>{asuntoFac}</div>
+                <div style={{color:C.muted,fontSize:10.5,letterSpacing:.4,marginTop:10}}>MENSAJE</div>
+                <div style={{whiteSpace:"pre-wrap",fontFamily:"ui-monospace,Menlo,monospace",fontSize:11.5,marginTop:3}}>{cuerpoFac()}</div>
+              </div>
+            )}
+            <div style={{display:"flex",gap:8,marginTop:12,flexWrap:"wrap"}}>
+              <button style={btn(C.green)} disabled={!elegidas.length} onClick={enviarAlCliente}>
+                Abrir correo en Gmail
+              </button>
+            </div>
+            <p style={{fontSize:11,color:C.muted,margin:"10px 0 0"}}>
+              Al abrirlo, el número de factura queda guardado en las ventas de {elegidas.length===1?"la remisión seleccionada":"las remisiones seleccionadas"}.
+            </p>
           </div>
         </div>
       )}
@@ -3211,7 +3290,7 @@ function Catalogos({ clientes, setClientes, productos, setProductos, proveedores
   const [editC, setEditC] = useState(null);   // datos fiscales en edición
   const nombres = (clientes||[]).map(cliNom);
   const addCli  = () => { const v=nCli.trim(); if(v&&!nombres.includes(v)){setClientes(c=>[...c,{nombre:v}]);setNCli("");} };
-  const abrirFisc = nom => { const f=cliFisc(clientes,nom); setEditC({nombre:nom,grupo:f.grupo||"",razonSocial:f.razonSocial||"",rfc:f.rfc||"",cp:f.cp||"",regimen:f.regimen||"",usoCFDI:f.usoCFDI||"",formaPago:f.formaPago||""}); };
+  const abrirFisc = nom => { const f=cliFisc(clientes,nom); setEditC({nombre:nom,grupo:f.grupo||"",razonSocial:f.razonSocial||"",rfc:f.rfc||"",cp:f.cp||"",regimen:f.regimen||"",usoCFDI:f.usoCFDI||"",formaPago:f.formaPago||"",correo:f.correo||""}); };
   const guardarFisc = () => {
     setClientes(cs=>cs.map(c=>cliNom(c)===editC.nombre?{...editC}:c));
     setEditC(null);
@@ -3350,6 +3429,10 @@ function Catalogos({ clientes, setClientes, productos, setProductos, proveedores
             <div style={{marginTop:12}}>
               <label style={lbl}>Uso del CFDI</label>
               <input style={inp} placeholder="Gastos en general" value={editC.usoCFDI} onChange={e=>setEditC(x=>({...x,usoCFDI:e.target.value}))}/>
+            </div>
+            <div><label style={lbl}>Correo para enviar la factura</label>
+              <input style={inp} type="email" placeholder="comprasfonda@gmail.com" value={editC.correo}
+                onChange={e=>setEditC(x=>({...x,correo:e.target.value}))}/>
             </div>
             <div style={{marginTop:12}}>
               <label style={lbl}>Grupo de facturación (opcional)</label>
