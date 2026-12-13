@@ -1444,6 +1444,28 @@ function Facturacion({ ventas, setVentas, clientes, productos, logBit }) {
   };
   const porWhats = () => window.open(`https://wa.me/?text=${encodeURIComponent(texto)}`,"_blank");
 
+  // Marca como "Pedida" lo que acabas de mandar a tu contador
+  const marcarPedidas = () => {
+    if(!elegidas.length) return;
+    if(excedeSel) return alert(
+      `No se puede pedir esta factura: lleva ${fmt(efectivoSel)} en efectivo.\n\n`+
+      `El tope para facturar efectivo es ${fmt(TOPE_EFECTIVO-1)}.\n\n`+
+      `Quita remisiones hasta bajar del tope, o cobra la diferencia por transferencia.`);
+    const rems = elegidas.map(r=>r.rem);
+    const setR = new Set(rems);
+    if(!window.confirm(
+      `\u00bfYa pediste esta factura?\n\n${cli}\n`+
+      `${rems.length>1?"Remisiones":"Remisi\u00f3n"} ${rems.join(", ")}\n${fmt(totalMsg)}\n\n`+
+      `Los renglones quedar\u00e1n como "Factura pedida".`)) return;
+    setVentas(vs=>vs.map(v=>
+      (setR.has(String(v.pedido||"").trim()) && grupoV(v)===cli && porFacturar(v))
+        ? {...v, factura:"Pedida"} : v));
+    logBit("Factura pedida",`${cli} \u00b7 ${rems.length>1?"remisiones":"remisi\u00f3n"} ${rems.join(", ")} \u00b7 ${fmt(totalMsg)}`);
+    setSel({});
+    setAviso(`Quedaron como "Factura pedida" ${rems.length>1?"las remisiones":"la remisi\u00f3n"} ${rems.join(", ")}. Cuando te la entreguen, captura el n\u00famero en Enviar facturas.`);
+    setTimeout(()=>setAviso(""),8000);
+  };
+
   const togglePick = c => { setCli(c); setSel({}); };
   const todas  = () => setSel(Object.fromEntries(remisiones.map(r=>[r.rem,true])));
   const ningun = () => setSel({});
